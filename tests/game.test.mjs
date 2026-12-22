@@ -152,6 +152,35 @@ test('同一步获胜且无路可走：先显示胜利，继续后结算，仍�
   assert.deepEqual(undo(end).current, start.current);
 });
 
+test('重放手机模拟器棋局：满盘获胜后撤销，反向合并、读档并继续计分', () => {
+  const start = gameWith(1024, 1024, 8, 16, 8, 16, 8, 4, 4, 8, 4, 2, 2, 4, 8, 16);
+  start.current.score = 18704;
+  start.current.moves = 958;
+  start.best = 19404;
+  const left = play(start, 'left', zero).game;
+  assert.equal(gameStatus(continueGame(left).current), 'over');
+  const again = undo(continueGame(left));
+  assert.deepEqual(again.current, start.current);
+  assert.equal(again.best, 20752);
+
+  // Both directions reach the goal; only the right move leaves a playable column.
+  const right = restoreGame(JSON.stringify(play(again, 'right', zero).game));
+  assert.equal(gameStatus(right.current), 'won');
+  let game = continueGame(right);
+  for (const [dir, gain, spawn, next] of [['up', 16, 14, 2], ['left', 56, 3, 2], ['down', 36, 1, 4]]) {
+    const draws = [0, next === 4 ? 0.95 : 0];
+    const turn = play(game, dir, () => draws.shift());
+    assert.equal(turn.spawned, spawn);
+    assert.equal(turn.game.current.score, game.current.score + gain);
+    game = restoreGame(JSON.stringify(turn.game));
+    assert.equal(gameStatus(game.current), 'playing');
+  }
+  assert.equal(game.current.moves, 962);
+  assert.equal(game.current.next, 4);
+  assert.equal(game.best, 20860);
+  assert.equal(newGame(game.best).best, 20860);
+});
+
 test('存档可往返还原当前局、撤销点和最高分', () => {
   const game = play(play(newGame(500, last), 'left', zero).game, 'up', last).game;
   assert.deepEqual(restoreGame(JSON.stringify(game)), game);

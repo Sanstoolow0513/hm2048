@@ -118,6 +118,7 @@ export function TideScores($$: TideScoresOptions) {
       Stack() {
         TideTile({ numeral: $$.nextTile, edge: $$.barHeight * 0.43 })
       }
+      .id('next-tile')
       .border({ width: 1, color: '#10094F63', radius: $$.barHeight * 0.075 })
     }
     .layoutWeight(0.82)
