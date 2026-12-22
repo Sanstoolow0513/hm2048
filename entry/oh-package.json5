@@ -1,7 +1,7 @@
 {
   "name": "entry",
-  "version": "1.0.0",
-  "description": "Please describe the basic information.",
+  "version": "1.0.1",
+  "description": "叠浪 2048 游戏主界面",
   "main": "",
   "author": "",
   "license": "",

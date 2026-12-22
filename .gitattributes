@@ -1,3 +1,6 @@
 * text=auto eol=lf
+# ohpm writes its lockfile with the platform line ending.
+oh-package-lock.json5 text !eol
 *.png binary
 *.jpg binary
+*.ico binary

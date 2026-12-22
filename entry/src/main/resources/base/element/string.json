@@ -2,15 +2,11 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "module description"
+      "value": "叠浪 2048"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "description"
-    },
-    {
-      "name": "EntryAbility_label",
-      "value": "label"
+      "value": "滑动棋盘，合并数字，让小船驶向 2048。"
     }
   ]
 }
