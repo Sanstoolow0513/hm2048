@@ -1,0 +1,30 @@
+/node_modules
+/oh_modules
+/local.properties
+/.idea
+**/build
+/.hvigor
+.cxx
+/.clangd
+/.clang-format
+/.clang-tidy
+**/.test
+/.appanalyzer
+/.cache
+
+# Local development tools and packaged builds
+/.agents/
+/.codex/
+/.deveco-cli/
+/artifacts/
+*.hap
+*.app
+
+# Local signing material
+*.p12
+*.p7b
+*.csr
+*.cer
+*.jks
+*.keystore
+/.ohos/
