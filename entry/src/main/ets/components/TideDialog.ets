@@ -23,7 +23,7 @@ function ruleText() {
 }
 
 @Builder
-function instructions() {
+function mergeExample() {
   Row({ space: 9 }) {
     TideTile({ numeral: 2, edge: 43 })
     Text('+')
@@ -38,6 +38,10 @@ function instructions() {
   .margin({ top: 18, bottom: 6 })
   .accessibilityGroup(true)
   .accessibilityText('两个 2 合成一个 4，加 4 分。')
+}
+
+@Builder
+function instructions() {
   Column({ space: 12 }) {
     Text('滑动棋盘或按方向键，所有方块会一起移动。相同数字相遇时合并，每块每步只能合并一次。')
       .ruleText()
@@ -98,11 +102,13 @@ export function TideDialog($$: TideDialogOptions) {
     Column() {
       Scroll() {
         Column() {
-          Image($$.kind === TidePanel.Won ? $r('app.media.crown') : $r('app.media.boat'))
-            .width(44)
-            .height(44)
-            .draggable(false)
-            .margin({ bottom: 8 })
+          if ($$.maxPanelHeight >= 360) {
+            Image($$.kind === TidePanel.Won ? $r('app.media.crown') : $r('app.media.boat'))
+              .width(44)
+              .height(44)
+              .draggable(false)
+              .margin({ bottom: 8 })
+          }
           Text(TITLES[$$.kind])
             .fontSize(24)
             .maxFontScale(1.25)
@@ -110,6 +116,9 @@ export function TideDialog($$: TideDialogOptions) {
             .fontColor('#103F56')
             .id('dialog-title')
           if ($$.kind === TidePanel.Help) {
+            if ($$.maxPanelHeight >= 420) {
+              mergeExample()
+            }
             instructions()
           } else {
             Text(DESCRIPTIONS[$$.kind])

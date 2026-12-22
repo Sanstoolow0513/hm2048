@@ -5,7 +5,7 @@ import { TideDialog, TidePanel } from '../components/TideDialog';
 import {
   continueGame, gameStatus, largestTile, newGame, play, swipeDirection, TideDirection, TideGame, TideTurn, undo
 } from '../model/TideGame';
-import { measureTide, TideLayout } from '../model/TideLayout';
+import { measureTide, statusSlot, TideLayout } from '../model/TideLayout';
 import { TideStore } from '../model/TideStore';
 
 function keyDirection(code: number): TideDirection | undefined {
@@ -238,33 +238,40 @@ struct Index {
       })
     }
     .width('100%')
-    if (this.metrics.hint > 0) {
-      Row({ space: 7 }) {
-        if (this.game.current.moves === 0 && !this.saveFailed) {
-          Image($r('app.media.swipe'))
-            .width(17)
-            .height(17)
-            .draggable(false)
-        }
-        Text(this.hintText())
-          .fontSize(13)
-          .maxFontScale(1.15)
-          .fontColor('#416C7B')
-          .fontWeight(FontWeight.Medium)
-          .maxLines(1)
-          .id('hint')
-      }
-      .height(this.metrics.hint)
+    if (statusSlot(this.metrics, this.saveFailed) === 'footer') {
+      this.statusLine()
     }
   }
 
+  @Builder
+  statusLine() {
+    Row({ space: 7 }) {
+      if (this.game.current.moves === 0 && !this.saveFailed) {
+        Image($r('app.media.swipe'))
+          .width(17)
+          .height(17)
+          .draggable(false)
+      }
+      Text(this.hintText())
+        .fontSize(13)
+        .maxFontScale(1.15)
+        .fontColor(this.saveFailed ? '#9D3825' : '#416C7B')
+        .fontWeight(FontWeight.Medium)
+        .maxLines(1)
+        .id('hint')
+    }
+    .height(this.metrics.hint > 0 ? this.metrics.hint : this.metrics.route)
+  }
+
   private hintText(): string {
-    const warning = this.saveFailed ? '  ·  进度未保存' : '';
+    if (this.saveFailed) {
+      return '进度未保存，退出后可能丢失';
+    }
     if (this.game.current.moves === 0) {
-      return '滑动棋盘，合并相同数字' + warning;
+      return '滑动棋盘，合并相同数字';
     }
     const gain = this.game.current.score - (this.game.previous?.score ?? this.game.current.score);
-    return '已移动 ' + this.game.current.moves + ' 步' + (gain > 0 ? '  ·  本步 +' + gain : '') + warning;
+    return '已移动 ' + this.game.current.moves + ' 步' + (gain > 0 ? '  ·  本步 +' + gain : '');
   }
 
   @Builder
@@ -282,11 +289,15 @@ struct Index {
           .height(this.metrics.gap)
         this.board()
       }
-      TideRoute({
-        peak: largestTile(this.game.current.board),
-        rowHeight: this.metrics.route,
-        compact: this.metrics.panel < 270
-      })
+      if (statusSlot(this.metrics, this.saveFailed) === 'route') {
+        this.statusLine()
+      } else {
+        TideRoute({
+          peak: largestTile(this.game.current.board),
+          rowHeight: this.metrics.route,
+          compact: this.metrics.panel < 270
+        })
+      }
       this.controls()
     }
     .width(this.metrics.panel)

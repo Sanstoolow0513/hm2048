@@ -12,6 +12,14 @@ export interface TideLayout {
   dialogHeight: number;
 }
 
+// Storage failures must stay visible even when the optional hint does not fit.
+export function statusSlot(layout: TideLayout, saveFailed: boolean): 'footer' | 'route' | 'hidden' {
+  if (layout.hint > 0) {
+    return 'footer';
+  }
+  return saveFailed ? 'route' : 'hidden';
+}
+
 function limit(n: number, low: number, high: number): number {
   return Math.max(low, Math.min(Math.round(n), high));
 }
