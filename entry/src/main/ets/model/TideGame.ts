@@ -3,7 +3,7 @@ export const SIDE = 4;
 export const GOAL = 2048;
 const COUNT = SIDE * SIDE;
 // Even starting from 4s, every further doubling needs one more workspace cell.
-const MAX_TILE = 4 * (2 ** COUNT);
+const MAX_TILE = 4 * (2 ** (COUNT - 1));
 
 export type TideDirection = 'left' | 'right' | 'up' | 'down';
 export type TideStatus = 'playing' | 'won' | 'over';
@@ -40,7 +40,7 @@ export interface TideTurn {
 }
 
 export function swipeDirection(dx: number, dy: number): TideDirection | undefined {
-  if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.max(Math.abs(dx), Math.abs(dy)) < 12) {
     return undefined;
   }
   if (Math.abs(dx) >= Math.abs(dy)) {

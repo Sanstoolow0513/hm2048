@@ -29,6 +29,7 @@ test('开局不覆盖已有方块，2 和 4 的分界是 90%，预告独立抽�
 
 test('滑动按位移较大的轴判断方向，忽略轻触和短距离抖动', () => {
   assert.equal(swipeDirection(11, -11), undefined);
+  assert.equal(swipeDirection(NaN, 30), undefined);
   assert.equal(swipeDirection(12, 0), 'right');
   assert.equal(swipeDirection(-24, 8), 'left');
   assert.equal(swipeDirection(17, -91), 'up');
@@ -163,7 +164,8 @@ test('损坏存档回退到两枚新块，尽量保留最高分，非法撤销�
     assert.equal(game.current.board.filter(Boolean).length, 2);
     assert.equal(game.current.moves, 0);
   }
-  for (const bad of [[], boardWith(), boardWith(1, 2), boardWith('2', 2), boardWith(3, 2), boardWith(8, -8)]) {
+  for (const bad of [[], boardWith(), boardWith(1, 2), boardWith('2', 2), boardWith(3, 2),
+    boardWith(8, -8), boardWith(262144, 2)]) {
     const saved = gameWith(2, 2);
     saved.best = 444;
     saved.current.board = bad;
@@ -174,4 +176,60 @@ test('损坏存档回退到两枚新块，尽量保留最高分，非法撤销�
   }
   const good = gameWith(16, 32);
   assert.deepEqual(restoreGame(JSON.stringify({ ...good, previous: { board: [] } })), good);
+});
+
+test('连续两次有效移动只能撤销一次，重新开局不会恢复旧局', () => {
+  const start = gameWith(2, 2);
+  const step1 = play(start, 'right', zero).game;
+  const step2 = play(step1, 'down', zero).game;
+  const restored = undo(restoreGame(JSON.stringify(step2)));
+  assert.deepEqual(restored.current, step1.current);
+  assert.equal(undo(restored), restored);
+  const fresh = newGame(step2.best, last);
+  assert.equal(undo(fresh), fresh);
+  assert.equal(fresh.best, step2.best);
+  assert.equal(fresh.current.score, 0);
+  assert.equal(fresh.current.moves, 0);
+});
+
+test('无效的预告、分数、步数和胜利标志不能带入新局', () => {
+  const start = gameWith(8, 16);
+  start.best = 112;
+  for (const patch of [{ next: 8 }, { moves: 1.5 }, { score: -4 }, { score: 3 }, { continued: true }]) {
+    const saved = { ...start, current: { ...start.current, ...patch } };
+    const restored = restoreGame(JSON.stringify(saved));
+    assert.equal(restored.best, 112);
+    assert.equal(restored.current.moves, 0);
+    assert.equal(restored.current.score, 0);
+    assert.ok(largestTile(restored.current.board) <= 4);
+  }
+});
+
+test('固定随机序列连续玩 48 局，检查每步总和、分数、历史及终局', () => {
+  let seed = 4815;
+  function draw() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  const sum = board => board.reduce((a, b) => a + b, 0);
+  for (let run = 0; run < 48; run++) {
+    let game = newGame(0, draw);
+    while (gameStatus(game.current) !== 'over') {
+      game = continueGame(game);
+      const before = game.current;
+      const options = ['up', 'down', 'left', 'right'].filter(dir => slide(before.board, dir).moved);
+      assert.ok(options.length > 0);
+      const move = play(game, options[Math.floor(draw() * options.length)], draw);
+      const after = move.game.current;
+      assert.equal(sum(after.board), sum(before.board) + before.next);
+      assert.equal(after.board[move.spawned], before.next);
+      assert.equal(after.score, before.score + sum(move.merges.map(i => after.board[i])));
+      assert.equal(after.moves, before.moves + 1);
+      assert.deepEqual(undo(move.game).current, before);
+      assert.ok(after.moves < 10000);
+      game = restoreGame(JSON.stringify(move.game));
+      assert.deepEqual(game, move.game);
+    }
+    assert.ok(['up', 'down', 'left', 'right'].every(dir => !slide(game.current.board, dir).moved));
+  }
 });

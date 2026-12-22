@@ -1,7 +1,7 @@
 {
   "app": {
     "bundleName": "com.tidepuzzle.hm2048",
-    "vendor": "example",
+    "vendor": "Tide Puzzle",
     "versionCode": 1000000,
     "versionName": "1.0.0",
     "icon": "$media:layered_image",
