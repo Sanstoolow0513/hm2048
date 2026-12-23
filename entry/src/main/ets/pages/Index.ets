@@ -3,9 +3,10 @@ import { TideBoard, TideFrame } from '../components/TideBoard';
 import { TideBanner, TideRoute, TideScores } from '../components/TideDashboard';
 import { TideDialog, TidePanel } from '../components/TideDialog';
 import {
-  continueGame, gameStatus, largestTile, newGame, play, swipeDirection, TideDirection, TideGame, TideTurn, undo
+  boardSide, continueGame, gameStatus, largestTile, play, restartGame, swipeDirection, TideArchive, TideDirection,
+  TideGame, TideMode, TideTurn, undo
 } from '../model/TideGame';
-import { measureTide, statusSlot, TideLayout } from '../model/TideLayout';
+import { measureTide, statusSlot, TideGrid, TideLayout } from '../model/TideLayout';
 import { TideStore } from '../model/TideStore';
 
 function keyDirection(code: number): TideDirection | undefined {
@@ -30,11 +31,15 @@ function keyDirection(code: number): TideDirection | undefined {
 @Entry
 @Component
 struct Index {
-  @State private game: TideGame = newGame();
-  @State private frame: TideFrame = { cells: this.game.current.board };
+  @State private archive: TideArchive = TideArchive.restore();
+  @State private frame: TideFrame = { cells: this.archive.game.current.board };
   @State private metrics: TideLayout = measureTide(360, 734);
+  @State private grid: TideGrid = new TideGrid(4, this.metrics.board);
   @State private panel: TidePanel = TidePanel.None;
   @State private saveFailed: boolean = false;
+  @State private saving: boolean = false;
+  @State private slot: number = -1;
+  @State private savedSlot: number = -1;
   private store: TideStore = new TideStore();
   private animationId: number = 0;
 
@@ -42,7 +47,7 @@ struct Index {
     const context = this.getUIContext().getHostContext();
     const restored = context ? this.store.open(context) : undefined;
     if (restored) {
-      this.game = restored;
+      this.archive = restored;
       this.persist();
     } else {
       this.saveFailed = true;
@@ -55,25 +60,30 @@ struct Index {
   }
 
   onBackPress(): boolean {
-    if (this.panel === TidePanel.Restart || this.panel === TidePanel.Help) {
-      this.showGame();
+    if (this.saving) {
       return true;
     }
     if (this.panel === TidePanel.Won) {
       this.confirmPanel();
       return true;
     }
+    if (this.panel === TidePanel.Over) {
+      this.panel = TidePanel.None;
+      return true;
+    }
+    if (this.panel !== TidePanel.None) {
+      this.alternatePanel();
+      return true;
+    }
     return false;
   }
 
-  private persist(): void {
-    this.store.save(this.game, (failed: boolean) => {
-      this.saveFailed = failed;
-    });
+  private async persist(): Promise<void> {
+    this.saveFailed = !await this.store.save(this.archive);
   }
 
   private showResult(): void {
-    const status = gameStatus(this.game.current);
+    const status = gameStatus(this.archive.game.current);
     if (status === 'won') {
       this.panel = TidePanel.Won;
     } else if (status === 'over') {
@@ -83,43 +93,93 @@ struct Index {
     }
   }
 
+  private syncGrid(): void {
+    const side = boardSide(this.archive.game.current.board);
+    if (this.grid.side !== side || this.grid.edge !== this.metrics.board) {
+      this.grid = new TideGrid(side, this.metrics.board);
+    }
+  }
+
   private showGame(): void {
     this.animationId++;
-    this.frame = { cells: this.game.current.board };
+    this.syncGrid();
+    this.frame = { cells: this.archive.game.current.board };
     this.showResult();
   }
 
-  private replaceGame(game: TideGame): void {
-    this.game = game;
+  private activate(archive: TideArchive): void {
+    this.archive = archive;
     this.persist();
     this.showGame();
   }
 
+  private replaceGame(game: TideGame): void {
+    this.activate(this.archive.update(game));
+  }
+
+  private selectGame(side: number, mode: TideMode): void {
+    const selected = this.archive.select(side, mode);
+    if (selected !== this.archive) {
+      this.activate(selected);
+    }
+  }
+
+  private requestSave(id: number): void {
+    this.slot = id;
+    if (this.archive.slots[id]) {
+      this.panel = TidePanel.Overwrite;
+    } else {
+      this.saveCheckpoint();
+    }
+  }
+
+  private async saveCheckpoint(): Promise<void> {
+    const updated = this.archive.saveSlot(this.slot);
+    this.panel = TidePanel.Slots;
+    this.saving = true;
+    this.savedSlot = -1;
+    // Only publish the new checkpoint after Preferences has flushed it.
+    const saved = await this.store.save(updated);
+    if (saved) {
+      this.archive = updated;
+      this.savedSlot = this.slot;
+    }
+    this.saveFailed = !saved;
+    this.saving = false;
+  }
+
   private confirmPanel(): void {
     if (this.panel === TidePanel.Restart || this.panel === TidePanel.Over) {
-      this.replaceGame(newGame(this.game.best));
+      this.replaceGame(restartGame(this.archive.game));
     } else if (this.panel === TidePanel.Won) {
-      this.replaceGame(continueGame(this.game));
+      this.replaceGame(continueGame(this.archive.game));
+    } else if (this.panel === TidePanel.Overwrite) {
+      this.saveCheckpoint();
+    } else if (this.panel === TidePanel.Load) {
+      this.activate(this.archive.loadSlot(this.slot));
     } else {
-      this.showGame();
+      this.panel = TidePanel.None;
     }
   }
 
   private alternatePanel(): void {
     if (this.panel === TidePanel.Over) {
-      this.replaceGame(undo(this.game));
+      this.replaceGame(undo(this.archive.game));
     } else if (this.panel === TidePanel.Won) {
       this.panel = TidePanel.Restart;
+    } else if (this.panel === TidePanel.Overwrite || this.panel === TidePanel.Load) {
+      this.panel = TidePanel.Slots;
+    } else if (this.panel === TidePanel.Restart) {
+      this.showResult();
     } else {
-      this.showGame();
+      this.panel = TidePanel.None;
     }
   }
 
   private openPanel(kind: TidePanel): void {
     this.showGame();
-    if (this.panel === TidePanel.None) {
-      this.panel = kind;
-    }
+    this.savedSlot = -1;
+    this.panel = kind;
   }
 
   private landTiles(turn: TideTurn, token: number): void {
@@ -145,16 +205,17 @@ struct Index {
     if (this.panel !== TidePanel.None) {
       return;
     }
-    const turn = play(this.game, dir);
+    const turn = play(this.archive.game, dir);
     if (!turn) {
+      this.showResult();
       return;
     }
     // Commit immediately. A second swipe starts from the completed board even
     // if the first animation is still in flight. Old callbacks cannot overwrite it.
     const token = ++this.animationId;
-    const cells = this.game.current.board;
+    const cells = this.archive.game.current.board;
     this.frame = { cells };
-    this.game = turn.game;
+    this.archive = this.archive.update(turn.game);
     this.persist();
     this.getUIContext().animateTo({
       duration: 105,
@@ -180,7 +241,7 @@ struct Index {
   @Builder
   board() {
     Stack() {
-      TideBoard({ edge: this.metrics.board, frame: this.frame })
+      TideBoard({ grid: this.grid, frame: this.frame })
     }
     .focusable(true)
     .defaultFocus(true)
@@ -198,17 +259,17 @@ struct Index {
   @Builder
   action(label: string, icon: Resource, id: string, primary: boolean, callback: () => void) {
     Button({ type: ButtonType.Capsule }) {
-      Row({ space: 6 }) {
-        if (this.metrics.panel >= 268) {
+      Row({ space: 4 }) {
+        if (this.metrics.panel >= 320) {
           Image(icon)
-            .width(20)
-            .height(20)
+            .width(18)
+            .height(18)
             .draggable(false)
         }
         Text(label)
           .fontWeight(FontWeight.Bold)
           .maxFontScale(1.15)
-          .fontSize(this.metrics.panel < 320 ? 14 : 16)
+          .fontSize(this.metrics.panel < 320 ? 14 : 15)
           .maxLines(1)
           .fontColor(primary ? '#FFFFFF' : '#155267')
       }
@@ -218,7 +279,7 @@ struct Index {
     .padding(0)
     .backgroundColor(primary ? '#087783' : '#FFFFFF')
     .shadow({ radius: 10, offsetY: 4, color: primary ? '#26065C71' : '#10065C71' })
-    .enabled(id !== 'undo' || this.game.previous !== undefined)
+    .enabled(id !== 'undo' || this.archive.game.previous !== undefined)
     .accessibilityText(label)
     .id(id)
     .onClick(callback)
@@ -226,12 +287,15 @@ struct Index {
 
   @Builder
   controls() {
-    Row({ space: this.metrics.panel < 320 ? 6 : 12 }) {
+    Row({ space: this.metrics.panel < 320 ? 5 : 8 }) {
       this.action('撤销', $r('app.media.undo'), 'undo', false, () => {
-        this.replaceGame(undo(this.game));
+        this.replaceGame(undo(this.archive.game));
       })
       this.action('新一局', $r('app.media.restart'), 'restart', true, () => {
         this.openPanel(TidePanel.Restart);
+      })
+      this.action('存档', $r('app.media.save'), 'archive', false, () => {
+        this.openPanel(TidePanel.Slots);
       })
       this.action('玩法', $r('app.media.help'), 'help', false, () => {
         this.openPanel(TidePanel.Help);
@@ -246,7 +310,7 @@ struct Index {
   @Builder
   statusLine() {
     Row({ space: 7 }) {
-      if (this.game.current.moves === 0 && !this.saveFailed) {
+      if (this.archive.game.current.moves === 0 && !this.saveFailed) {
         Image($r('app.media.swipe'))
           .width(17)
           .height(17)
@@ -267,11 +331,12 @@ struct Index {
     if (this.saveFailed) {
       return '进度未保存，退出后可能丢失';
     }
-    if (this.game.current.moves === 0) {
+    const game = this.archive.game;
+    if (game.current.moves === 0) {
       return '滑动棋盘，合并相同数字';
     }
-    const gain = this.game.current.score - (this.game.previous?.score ?? this.game.current.score);
-    return '已移动 ' + this.game.current.moves + ' 步' + (gain > 0 ? '  ·  本步 +' + gain : '');
+    const gain = game.current.score - (game.previous?.score ?? game.current.score);
+    return '已移动 ' + game.current.moves + ' 步' + (gain > 0 ? '  ·  本步 +' + gain : '');
   }
 
   @Builder
@@ -281,8 +346,10 @@ struct Index {
         TideBanner({ span: this.metrics.banner })
       }
       TideScores({
-        score: this.game.current.score, best: this.game.best,
-        nextTile: this.game.current.next, barHeight: this.metrics.scores
+        score: this.archive.game.current.score, best: this.archive.game.best,
+        nextTile: this.archive.game.current.next, barHeight: this.metrics.scores,
+        pickerHeight: this.metrics.picker, compact: this.metrics.panel < 280, side: this.grid.side,
+        mode: this.archive.game.current.mode, select: (side: number, mode: TideMode) => this.selectGame(side, mode)
       })
       if (!this.metrics.wide) {
         Column()
@@ -291,9 +358,18 @@ struct Index {
       }
       if (statusSlot(this.metrics, this.saveFailed) === 'route') {
         this.statusLine()
+      } else if (gameStatus(this.archive.game.current) !== 'playing') {
+        Button(gameStatus(this.archive.game.current) === 'won' ? '已合成 2048 · 查看结果' : '本局结束 · 查看结果')
+          .height(this.metrics.route)
+          .backgroundColor(Color.Transparent)
+          .fontColor('#087783')
+          .fontSize(15)
+          .id('show-result')
+          .onClick(() => this.showResult())
       } else {
         TideRoute({
-          peak: largestTile(this.game.current.board),
+          peak: largestTile(this.archive.game.current.board),
+          unbounded: this.archive.game.current.mode === 'endless' || this.archive.game.current.continued,
           rowHeight: this.metrics.route,
           compact: this.metrics.panel < 270
         })
@@ -344,12 +420,21 @@ struct Index {
       if (this.panel !== TidePanel.None) {
         TideDialog({
           kind: this.panel,
-          score: this.game.current.score,
-          moves: this.game.current.moves,
-          canUndo: this.game.previous !== undefined,
+          archive: this.archive,
+          slot: this.slot,
+          saving: this.saving,
+          saveFailed: this.saveFailed,
+          savedSlot: this.savedSlot,
           maxPanelHeight: this.metrics.dialogHeight,
+          wideSlots: this.metrics.wide && this.panel === TidePanel.Slots,
           accept: () => this.confirmPanel(),
-          alternate: () => this.alternatePanel()
+          alternate: () => this.alternatePanel(),
+          viewBoard: () => { this.panel = TidePanel.None; },
+          save: (id: number) => this.requestSave(id),
+          load: (id: number) => {
+            this.slot = id;
+            this.panel = TidePanel.Load;
+          }
         })
       }
     }
@@ -361,6 +446,7 @@ struct Index {
       const h = Number(newSize.height);
       if (w > 0 && h > 0) {
         this.metrics = measureTide(w, h);
+        this.syncGrid();
       }
     })
   }
