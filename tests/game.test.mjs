@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  continueGame, gameStatus, largestTile, newGame, play, restoreGame, slide, swipeDirection, undo
+  boardSide, continueGame, gameStatus, largestTile, newGame, play, restartGame, restoreGame, slide, swipeDirection, undo
 } from '../entry/src/main/ets/model/TideGame.ts';
 
 function boardWith(...numbers) {
@@ -11,7 +11,7 @@ function boardWith(...numbers) {
 function gameWith(...numbers) {
   return {
     best: 0,
-    current: { board: boardWith(...numbers), score: 0, moves: 0, next: 2, continued: false }
+    current: { board: boardWith(...numbers), mode: 'classic', score: 0, moves: 0, next: 2, continued: false }
   };
 }
 
@@ -62,21 +62,22 @@ function expectedLine(input) {
     }
   }
   const values = stack.map(item => item.n);
-  return { values: values.concat(Array(4 - values.length).fill(0)), gain };
+  return { values: values.concat(Array(input.length - values.length).fill(0)), gain };
 }
 
-test('穷举每条行列和四个方向的 20,736 种情况，核对分数、位移和动画终点', () => {
+function checkLines(side) {
   const options = [0, 2, 4, 8, 16, 32];
-  for (let code = 0; code < options.length ** 4; code++) {
-    const line = [0, 1, 2, 3].map(i => options[Math.floor(code / options.length ** i) % options.length]);
+  const range = Array.from({ length: side }, (_, i) => i);
+  for (let code = 0; code < options.length ** side; code++) {
+    const line = range.map(i => options[Math.floor(code / options.length ** i) % options.length]);
     const expected = expectedLine(line);
-    for (let lane = 0; lane < 4; lane++) {
-      const row = [0, 1, 2, 3].map(i => 4 * lane + i);
-      const col = [0, 1, 2, 3].map(i => 4 * i + lane);
+    for (let lane = 0; lane < side; lane++) {
+      const row = range.map(i => side * lane + i);
+      const col = range.map(i => side * i + lane);
       const lanes = { left: row, right: row.toReversed(), up: col, down: col.toReversed() };
       for (const [dir, indices] of Object.entries(lanes)) {
-        const board = boardWith();
-        const output = boardWith();
+        const board = Array(side * side).fill(0);
+        const output = board.slice();
         indices.forEach((index, i) => {
           board[index] = line[i];
           output[index] = expected.values[i];
@@ -85,13 +86,69 @@ test('穷举每条行列和四个方向的 20,736 种情况，核对分数、位
         assert.deepEqual(actual.board, output);
         assert.equal(actual.gain, expected.gain);
         assert.equal(actual.moved, board.some((tile, i) => output[i] !== tile));
-        const animated = boardWith();
+        const animated = Array(side * side).fill(0);
         board.forEach((tile, i) => { animated[actual.destinations[i]] += tile; });
         assert.deepEqual(animated, output);
         assert.equal(actual.merges.reduce((sum, i) => sum + output[i], 0), actual.gain);
       }
     }
   }
+}
+
+for (const side of [4, 5, 6]) {
+  test(`${side}×${side} 穷举行列和四个方向，核对合并、分数、位移和动画终点`, () => checkLines(side));
+
+  test(`${side}×${side} 从开局到撤销、重开保留尺寸、模式和该组合的最高分`, () => {
+    for (const mode of ['classic', 'endless']) {
+      const start = newGame(0, zero, side, mode);
+      assert.equal(boardSide(start.current.board), side);
+      assert.deepEqual(start.current.board, [2, 2, ...Array(side * side - 2).fill(0)]);
+      const turn = play(start, 'left', last);
+      assert.equal(turn.spawned, side * side - 1);
+      assert.equal(turn.game.current.next, 4);
+      assert.equal(turn.game.current.mode, mode);
+      const saved = restoreGame(JSON.stringify(turn.game));
+      assert.deepEqual(saved, turn.game);
+      assert.deepEqual(undo(saved).current, start.current);
+      const fresh = restartGame(saved);
+      assert.equal(fresh.best, 4);
+      assert.equal(fresh.previous, undefined);
+      assert.equal(fresh.current.mode, mode);
+      assert.equal(fresh.current.board.length, side * side);
+      assert.equal(fresh.current.board.filter(Boolean).length, 2);
+    }
+  });
+
+  test(`${side}×${side} 无尽模式越过 2048、4096 不暂停，满盘只检查真正相邻的数字`, () => {
+    const start = newGame(0, zero, side, 'endless');
+    start.current.board.splice(0, 4, 1024, 1024, 1024, 1024);
+    const first = play(start, 'left', last).game;
+    assert.equal(gameStatus(first.current), 'playing');
+    assert.equal(continueGame(first), first);
+    const second = play(restoreGame(JSON.stringify(first)), 'left', zero).game;
+    assert.equal(largestTile(second.current.board), 4096);
+    assert.equal(second.current.score, 8192);
+    assert.equal(gameStatus(second.current), 'playing');
+    assert.deepEqual(undo(second).current, first.current);
+    assert.equal(undo(second).best, second.best);
+    const full = start.current;
+    full.board = full.board.map((_, i) => (Math.floor(i / side) + i % side) % 2 ? 2 : 4);
+    full.board[0] = 2048;
+    assert.equal(gameStatus(full), 'over');
+    assert.equal(play(start, 'right'), undefined);
+    full.board[full.board.length - 1] = 2;
+    assert.equal(gameStatus(full), 'playing');
+    full.board[full.board.length - 1] = 0;
+    assert.equal(gameStatus(full), 'playing');
+    const classic = { ...full, mode: 'classic' };
+    assert.equal(gameStatus(classic), 'won');
+    assert.equal(gameStatus(continueGame({ current: classic, best: 0 }).current), 'playing');
+  });
+}
+
+test('不接受未适配的边长或非正方形棋盘', () => {
+  for (const side of [0, 3, 4.5, 7, NaN]) assert.throws(() => newGame(0, zero, side), RangeError);
+  assert.throws(() => slide(Array(35).fill(0), 'down'), RangeError);
 });
 
 test('有效移动只在空格补预告数字，再抽下一块；原始快照保持不变', () => {
@@ -234,15 +291,15 @@ test('无效的预告、分数、步数和胜利标志不能带入新局', () =>
   }
 });
 
-test('固定随机序列连续玩 48 局，检查每步总和、分数、历史及终局', () => {
+test('六种组合各玩 24 局，检查每步总和、分数、历史及终局', () => {
   let seed = 4815;
   function draw() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
   }
   const sum = board => board.reduce((a, b) => a + b, 0);
-  for (let run = 0; run < 48; run++) {
-    let game = newGame(0, draw);
+  for (let run = 0; run < 144; run++) {
+    let game = newGame(0, draw, 4 + run % 3, run % 2 ? 'classic' : 'endless');
     while (gameStatus(game.current) !== 'over') {
       game = continueGame(game);
       const before = game.current;

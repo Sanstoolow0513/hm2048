@@ -2,15 +2,15 @@
 
 ## 常见实现与本作取舍
 
-这种游戏每回合只需处理 16 个格子。用原生组件显示数字和响应手势即可，不需要引入持续运行的游戏循环。
+每回合最多处理 36 个格子。用原生组件显示数字和响应手势即可，不需要引入持续运行的游戏循环。
 
 | 问题 | 调研结果 | 叠浪的实现 |
 | --- | --- | --- |
-| 棋盘怎么存 | [HarmonyOS 2048 案例](https://github.com/amazingcoderpro/HarmonyOS_2048)介绍了二维数组；[ArkTS 示例](https://dev.to/harmonyos/building-2048-with-arkts-2-527g)演示了一维数组和 GridItem。 | 用长度为 16 的数组按行存储，0 表示空格。格子编号同时用于移动、动画和读屏描述。 |
+| 棋盘怎么存 | [HarmonyOS 2048 案例](https://github.com/amazingcoderpro/HarmonyOS_2048)介绍了二维数组；[ArkTS 示例](https://dev.to/harmonyos/building-2048-with-arkts-2-527g)演示了一维数组和 GridItem。 | 用长度为 16、25 或 36 的数组按行存储，0 表示空格。从数组长度确定边长，格子编号同时用于移动、动画和读屏描述。 |
 | 四个方向怎么复用规则 | [伯克利 CS 61B 的规则说明](https://sp24.datastructur.es/projects/proj0/)强调先合并靠目标端的一对，且新块在同一步不能再合并。 | 不旋转整个数组。按方向选择每条行或列的起点和读取顺序，共用一套配对逻辑。 |
 | 何时补块 | [An Investigation into 2048 AI Strategies，第 I 节](https://phil.rodgers.ai/papers/2048_CIG2014.pdf)描述了两个初始方块、有效移动后补块以及 2 和 4 的常见概率。 | 2 的概率为 90%，4 为 10%。提前抽取并显示下一块的数字，在有效移动后才从空格中等概率选位置。 |
 | 怎么识别手势 | [华为 PanGesture 文档](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/ts-basic-gestures-pangesture/)说明了滑动方向、最小距离及回调。 | 手势结束时按位移较大的轴决定方向，忽略短于 12 vp 的操作。一个手势只结算一步；方向键和 W/A/S/D 也调用同一个入口。 |
-| 怎么保存 | [华为 Preferences 开发指南](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/data-persistence-by-preferences/)说明了轻量键值存储及 XML 模式的持久化操作。 | 把当前局、前一步和最高分作为一个版本化键的值。写入缓存后串行异步 flush，连续操作只保留最近待写的快照。 |
+| 怎么保存 | [华为 Preferences 开发指南](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/data-persistence-by-preferences/)说明了轻量键值存储及 XML 模式的持久化操作。 | 将六组自动进度、当前选择和三个手动存档一起写入 `game_v2`。串行异步执行 `flush`，连续操作时只保留最新的待写快照。 |
 
 ## 一步的实际过程
 
@@ -21,15 +21,39 @@
 | `[2, 0, 2, 4]` | `[4, 4, 0, 0]` | 4 |
 | `[2, 2, 2, 0]` | `[4, 2, 0, 0]` | 4 |
 | `[2, 2, 2, 2]` | `[4, 4, 0, 0]` | 8 |
+| `[4, 0, 4, 4, 4]` | `[8, 8, 0, 0, 0]` | 16 |
+| `[2, 2, 4, 4, 8, 8]` | `[4, 8, 16, 0, 0, 0]` | 28 |
 | `[2, 4, 8, 0]` | 不变，保留原预告和撤销点 | 0 |
 
 1. [TideGame.ts](../entry/src/main/ets/model/TideGame.ts) 从目标边缘依次收集非空格，遇到相等的一对就同时消耗两个输入，同时记下每个旧块的终点。每格只处理常数次，N×N 棋盘的时间复杂度为 O(N²)。
-2. 有效移动后补块、计分并保存上一步。先判断是否首次合出 2048，再检查空格和横纵相邻数字。胜利与满盘同时发生时，先显示胜利；若继续后确实无路可走，再进入结算。
-3. [Index.ets](../entry/src/main/ets/pages/Index.ets) 先更新逻辑状态，再让 [TideBoard.ets](../entry/src/main/ets/components/TideBoard.ets) 在固定底格上平移数字、突出新块和合并块。快速连续输入时，旧动画的结束回调不能改写新一步。
+2. 有效移动后补块、计分并保存上一步。经典模式首次合出 2048 时先显示胜利；若继续后无路可走，再进入结算。无尽模式从开局就跳过胜利判断，直接检查空格和横纵相邻数字。
+3. [Index.ets](../entry/src/main/ets/pages/Index.ets) 先更新逻辑状态，再让 [TideBoard.ets](../entry/src/main/ets/components/TideBoard.ets) 在固定底格上平移数字、突出新块和合并块。快速连续输入、切换棋局或读档时，旧动画的结束回调不能改写新棋盘。
 4. [TideStore.ets](../entry/src/main/ets/model/TideStore.ets) 通过 Preferences 保存在应用沙箱。恢复时检查棋盘大小、数字、步数和预告。若撤销点损坏，仍保留当前局；若当前局损坏，尽可能保留有效最高分。
-5. [TideLayout.ts](../entry/src/main/ets/model/TideLayout.ts) 比较上下排列和左右排列时可用的棋盘边长。[计分区和航线](../entry/src/main/ets/components/TideDashboard.ets)用最高方块的翻倍次数表示进度，达到目标后仍可继续合并。
+5. [TideLayout.ts](../entry/src/main/ets/model/TideLayout.ts) 比较上下排列和左右排列时可用的棋盘边长。底格、数字和动画终点共用同一套坐标。[计分区和航线](../entry/src/main/ets/components/TideDashboard.ets)用最高方块的翻倍次数表示进度，无尽模式和经典模式达标后继续游戏时显示 ∞。
 
 海岸插画和方块由本工程自行绘制。图标源文件在 [artwork](../artwork/)，应用资源采用两张 1024 × 1024 PNG，另附启动图。参见[华为应用图标规范](https://developer.huawei.com/consumer/cn/doc/design-guides/application-icon-0000001953444009/)。
+
+## v1.1.0 多尺寸棋盘、无尽模式和存档
+
+### 存档规则
+
+- `TideArchive` 按 4×4、5×5、6×6 排列，每个尺寸先经典、后无尽。每局包含本局状态、上一步和该组合的最高分。经典模式的 `continued` 只表示已经选择继续挑战，不改变所属模式。
+- 保留旧键 `game_v1`。首次升级时，旧棋盘、撤销点和最高分迁入 4×4 经典模式。之后优先使用 `game_v2`。当前局和撤销点的棋盘大小与模式必须一致；读回大数字时不使用会截断为 32 位整数的位运算。
+- 首次打开存储失败时，临时对局只保留在内存中。此时存档入口提示重新读取，不把未知的存档位当成空位。重新读取成功后优先恢复本机存档，只有确认没有新旧存档时才保存临时进度。
+- [手动存档面板](../entry/src/main/ets/components/TideSlots.ets)在竖屏中纵向排列，宽屏时并排展示。移动和撤销只更新当前进度，不修改手动存档。读档只替换对应组合的自动存档，最高分取两者中较大值。
+- [TideWriter.ts](../entry/src/main/ets/model/TideWriter.ts) 在上一次写入结束后才写入下一份快照。手动保存等到落盘成功才更新界面；失败时恢复缓存中的原内容并提示重试。
+
+### 验证记录
+
+| 场景 | 操作和结果 |
+| --- | --- |
+| 规则、存档与布局 | [规则](../tests/game.test.mjs)、[存档](../tests/archive.test.mjs)和[布局](../tests/layout.test.mjs)共 38 项通过。用独立栈算法核对三种尺寸 1,296,000 种单行或单列移动，固定随机序列每种组合玩 24 局；19,881 组窗口尺寸的布局计算通过。 |
+| 覆盖升级与转屏 | HarmonyOS 7.0.0（26.0.1）Mate 90 Pro Max 模拟器从 1.0.1 覆盖安装 1.1.0，原 4×4 的方块位置、预告和最高分 1312 保留。六种组合均通过 [EmulatorRotation.ps1](../tests/EmulatorRotation.ps1) 的横竖屏、方块位置和底部导航区检查，最后切回原局。 |
+| 模式与存档 | 独立包名的测试局中，5×5 无尽合出 2048、6×6 无尽合出 4096 均不暂停；4×4 同一步合出 2048 且无路可走时，经典先显示胜利，无尽直接结算。验证了三个存档位、取消与确认覆盖、跨尺寸读档、读档后撤销、重启恢复、结算后查看棋盘和继续挑战。 |
+| 原生预览与故障恢复 | 用正式构建产物在 DevEco 预览器验证[手机 5×5](preview/phone-5x5.jpg)、[平板 6×6](preview/tablet-6x6.jpg)和[手动存档](preview/saves.jpg)，另查 320×480、780×275 vp 等小窗口。在隔离目录锁定首选项文件，确认自动保存和覆盖失败均有提示，原文件未变；解锁后同一次运行中再次保存成功。 |
+| 读取失败重试 | 在隔离测试包中模拟连续两次打开存储失败。第三次读取成功后，原 5×5 对局和两份手动存档恢复，原文件内容不变。另在空目录验证重新读取后保留 6×6 无尽临时局的进度。 |
+
+测试用棋局仅用于隔离验证，交付包不包含预置进度。模拟器与预览器不能替代实体设备测试。
 
 ## v1.0.1 手机旋转与升级验证
 

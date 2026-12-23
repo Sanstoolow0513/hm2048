@@ -1,4 +1,4 @@
-import { GOAL } from '../model/TideGame';
+import { GOAL, MODES, SIDES, TideMode } from '../model/TideGame';
 import { TideTile } from './TideBoard';
 
 const INK = '#103F56';
@@ -57,10 +57,11 @@ function metricLabel() {
 
 @Extend(Text)
 function scoreDigits(cap: number) {
-  .width('96%')
+  .width('90%')
   .height(cap * 1.2)
   .maxFontSize(cap)
-  .minFontSize(12)
+  .minFontSize(7)
+  .maxFontScale(1.15)
   .maxLines(1)
   .fontWeight(800)
   .textAlign(TextAlign.Center)
@@ -80,10 +81,15 @@ interface TideScoresOptions {
   best: number;
   nextTile: number;
   barHeight: number;
+  pickerHeight: number;
+  side: number;
+  mode: TideMode;
+  compact: boolean;
+  select: (side: number, mode: TideMode) => void;
 }
 
 @Builder
-export function TideScores($$: TideScoresOptions) {
+function scoreRow($$: TideScoresOptions) {
   Row() {
     Column({ space: 2 }) {
       Text('本局得分')
@@ -127,20 +133,87 @@ export function TideScores($$: TideScoresOptions) {
   }
   .width('100%')
   .height($$.barHeight)
+}
+
+interface TideChoiceOptions {
+  label: string;
+  choiceId: string;
+  selected: boolean;
+  compact: boolean;
+  choose: () => void;
+}
+
+@Builder
+function choice($$: TideChoiceOptions) {
+  Button({ type: ButtonType.Capsule }) {
+    Text($$.label)
+      .fontSize($$.compact ? 13 : 15)
+      .maxFontScale(1.1)
+      .fontWeight($$.selected ? FontWeight.Bold : FontWeight.Medium)
+      .maxLines(1)
+      .fontColor($$.selected ? '#FFFFFF' : '#315E70')
+      .id(($$.selected ? 'selected-' : 'label-') + $$.choiceId)
+  }
+  .layoutWeight(1)
+  .height('100%')
+  .padding(0)
+  .backgroundColor($$.selected ? '#087783' : Color.Transparent)
+  .accessibilityText($$.label + ($$.selected ? '，已选择' : ''))
+  .id($$.choiceId)
+  .onClick(() => $$.choose())
+}
+
+@Builder
+export function TideScores($$: TideScoresOptions) {
+  Column() {
+    scoreRow($$)
+    Row({ space: $$.compact ? 6 : 10 }) {
+      Row() {
+        ForEach(SIDES, (side: number) => {
+          choice({
+            label: side + '×' + side, choiceId: 'side-' + side, selected: $$.side === side, compact: $$.compact,
+            choose: () => $$.select(side, $$.mode)
+          })
+        }, (side: number) => 'side-' + side)
+      }
+      .layoutWeight(3)
+      .height('100%')
+      .backgroundColor('#E6F3F3')
+      .borderRadius(25)
+      Row() {
+        ForEach(MODES, (mode: TideMode) => {
+          choice({
+            label: mode === 'classic' ? '经典' : '无尽', choiceId: 'mode-' + mode, selected: $$.mode === mode,
+            compact: $$.compact, choose: () => $$.select($$.side, mode)
+          })
+        }, (mode: TideMode) => 'mode-' + mode)
+      }
+      .layoutWeight(2)
+      .height('100%')
+      .backgroundColor('#E6F3F3')
+      .borderRadius(25)
+    }
+    .height($$.pickerHeight)
+    .width('100%')
+    .padding({ left: 8, right: 8, bottom: 8 })
+  }
+  .width('100%')
   .backgroundColor('#FCFFFFFF')
   .borderRadius(Math.min(22, $$.barHeight * 0.27))
   .shadow({ radius: 16, offsetY: 5, color: '#140D5868' })
 }
 
-function sailed(peak: number): string {
-  const level = Math.max(0, Math.min(LEVELS.length - 1, Math.log2(peak) - 1));
-  return (level * 100 / (LEVELS.length - 1)) + '%';
+function sailed(peak: number, unbounded: boolean): string {
+  const level = Math.max(0, Math.log2(peak) - 1);
+  const end = unbounded ? Math.max(LEVELS.length - 1, level + 1) : LEVELS.length - 1;
+  return (Math.min(level, end) * 100 / end) + '%';
 }
 
 interface TideRouteOptions {
   peak: number;
   rowHeight: number;
   compact: boolean;
+  unbounded: boolean;
 }
 
 @Builder
@@ -149,7 +222,10 @@ export function TideRoute($$: TideRouteOptions) {
     Text('最大')
       .metricLabel()
     Text($$.peak.toString())
-      .fontSize(17)
+      .constraintSize({ maxWidth: '35%' })
+      .maxFontSize(17)
+      .minFontSize(8)
+      .maxLines(1)
       .maxFontScale(1.15)
       .fontWeight(FontWeight.Bold)
       .fontColor(INK)
@@ -161,10 +237,10 @@ export function TideRoute($$: TideRouteOptions) {
         .backgroundColor('#ADD4D3')
       Row()
         .height(3)
-        .width(sailed($$.peak))
+        .width(sailed($$.peak, $$.unbounded))
         .backgroundColor('#179EA5')
         .animation({ duration: 260, curve: Curve.EaseOut })
-      if (!$$.compact) {
+      if (!$$.compact && !$$.unbounded) {
         Row() {
           ForEach(LEVELS, (level: number) => {
             Column()
@@ -181,7 +257,7 @@ export function TideRoute($$: TideRouteOptions) {
         .width(28)
         .height(28)
         .draggable(false)
-        .position({ x: sailed($$.peak), y: 0 })
+        .position({ x: sailed($$.peak, $$.unbounded), y: 0 })
         .translate({ x: -14 })
         .animation({ duration: 260, curve: Curve.EaseOut })
     }
@@ -189,18 +265,21 @@ export function TideRoute($$: TideRouteOptions) {
     .height(28)
     .margin({ left: 15, right: 11 })
     .accessibilityLevel('no')
-    Image($r('app.media.flag'))
-      .height(19)
-      .width(17)
-      .draggable(false)
-    Text(GOAL.toString())
-      .fontSize(17)
+    if (!$$.unbounded) {
+      Image($r('app.media.flag'))
+        .height(19)
+        .width(17)
+        .draggable(false)
+    }
+    Text($$.unbounded ? '∞' : GOAL.toString())
+      .fontSize($$.unbounded ? 26 : 17)
       .fontWeight(FontWeight.Bold)
       .maxFontScale(1.15)
       .fontColor(INK)
+      .id('target')
   }
   .height($$.rowHeight)
   .width('97%')
   .accessibilityGroup(true)
-  .accessibilityText('当前最大数字 ' + $$.peak + '，目标 ' + GOAL)
+  .accessibilityText('当前最大数字 ' + $$.peak + ($$.unbounded ? '，不限目标' : '，目标 ' + GOAL))
 }

@@ -1,5 +1,5 @@
-# Opt-in device test: rotate a running phone emulator. No taps, moves, or app resets.
-param([string] $Device, [switch] $CheckNavigationBar)
+# Opt-in phone emulator test. Only -CheckAllBoards taps selectors; never play, reset or overwrite a slot.
+param([string] $Device, [switch] $CheckNavigationBar, [switch] $CheckAllBoards)
 
 $ErrorActionPreference = 'Stop'
 
@@ -45,12 +45,19 @@ function Assert-TideWaveEdge {
   }
 }
 
-function Read-TideBoard([bool] $Wide) {
+function Read-TideBoard([bool] $Wide, [bool] $AllowResult = $false) {
   $deadline = [DateTime]::UtcNow.AddSeconds(10)
   do {
     $layout = Invoke-TideCli ui layout --device $serial --format json | ConvertFrom-Json
     $nodes = @($layout)[0].children
-    if ($nodes | Where-Object id -eq 'game-dialog') { throw 'Close the dialog before testing the board.' }
+    $dialog = $nodes | Where-Object id -eq 'game-dialog'
+    if ($dialog) {
+      if ($AllowResult -and ($dialog.children | Where-Object id -eq 'view-board')) {
+        Invoke-TideCli ui click --device $serial --id view-board | Out-Null
+        continue
+      }
+      throw 'Close the dialog before testing the board.'
+    }
     $board = $nodes | Where-Object id -eq 'tide-board'
     $restart = $nodes | Where-Object id -eq 'restart'
     if (!$board -or !$restart.clickable) { continue }
@@ -60,7 +67,26 @@ function Read-TideBoard([bool] $Wide) {
     if (($Wide -and !$onRight) -or (!$Wide -and !$above)) { continue }
     if ([Math]::Abs(($box[2] - $box[0]) - ($box[3] - $box[1])) -gt 1) { throw 'Board is not square.' }
 
+    $selected = @($nodes.children | Where-Object id -like 'selected-*')
+    $side = [int](($selected | Where-Object id -like 'selected-side-*').id -replace '^selected-side-', '')
+    $mode = ($selected | Where-Object id -like 'selected-mode-*').id -replace '^selected-mode-', ''
+    if ($side -notin 4, 5, 6 -or $mode -notin 'classic', 'endless' -or $selected.Count -ne 2) {
+      throw 'Missing or ambiguous board selection.'
+    }
+    foreach ($id in 'side-4', 'side-5', 'side-6', 'mode-classic', 'mode-endless', 'archive') {
+      if (!($nodes | Where-Object id -eq $id).clickable) { throw "Missing control: $id" }
+    }
+    # Compare tile centers to their grid cells, allowing for the board's outer padding.
+    $pitch = ($box[2] - $box[0]) / $side
     $tiles = @($board.children | Where-Object id -like 'tile-*' | Sort-Object id | ForEach-Object {
+      $cell = [int]($_.id -replace '^tile-', '')
+      $x = ($_.bounds[0] + $_.bounds[2]) / 2 - $box[0]
+      $y = ($_.bounds[1] + $_.bounds[3]) / 2 - $box[1]
+      if ($cell -lt 0 -or $cell -ge ($side * $side) -or
+        [Math]::Abs($x / $pitch - ($cell % $side) - 0.5) -gt 0.15 -or
+        [Math]::Abs($y / $pitch - [Math]::Floor($cell / $side) - 0.5) -gt 0.15) {
+        throw "Misplaced tile: $($_.id) on a $side x $side board."
+      }
       "$($_.id)=$($_.children[0].text)"
     })
     $next = ($nodes | Where-Object id -eq 'next-tile').children.text
@@ -70,19 +96,51 @@ function Read-TideBoard([bool] $Wide) {
     if ($tiles.Count -lt 2 -or !$next -or !$score -or !$best -or !$undoButton) { throw 'Incomplete game state.' }
     if ($CheckNavigationBar) { Assert-TideWaveEdge }
     $undo = [bool]$undoButton.clickable
-    return "$($tiles -join ','); next=$next; score=$score; best=$best; undo=$undo"
+    $state = "$side x $side $mode; $($tiles -join ','); next=$next; score=$score; best=$best; undo=$undo"
+    return [pscustomobject]@{ Side = $side; Mode = $mode; State = $state }
   } while ([DateTime]::UtcNow -lt $deadline)
   throw "Missing expected layout (wide=$Wide). Check the emulator orientation and rotation lock."
 }
 
-$initial = Read-TideBoard $false
-$turned = $false
-try {
-  Invoke-TideCli emulator rotate right --target $serial | Out-Null
-  $turned = $true
-  if ((Read-TideBoard $true) -ne $initial) { throw 'Game changed on entering landscape.' }
-} finally {
-  if ($turned) { Invoke-TideCli emulator rotate left --target $serial | Out-Null }
+function Test-TideRotation($Initial) {
+  $turned = $false
+  try {
+    Invoke-TideCli emulator rotate right --target $serial | Out-Null
+    $turned = $true
+    if ((Read-TideBoard $true).State -ne $Initial.State) { throw 'Game changed on entering landscape.' }
+  } finally {
+    if ($turned) { Invoke-TideCli emulator rotate left --target $serial | Out-Null }
+  }
+  if ((Read-TideBoard $false).State -ne $Initial.State) { throw 'Game changed on returning to portrait.' }
+  Write-Output "PASS: portrait -> landscape -> portrait, $($Initial.State)"
 }
-if ((Read-TideBoard $false) -ne $initial) { throw 'Game changed on returning to portrait.' }
-Write-Output "PASS: portrait -> landscape -> portrait, $initial"
+
+function Select-TideBoard([int] $Side, [string] $Mode) {
+  $current = Read-TideBoard $false $true
+  if ($current.Side -ne $Side) {
+    Invoke-TideCli ui click --device $serial --id "side-$Side" | Out-Null
+    $current = Read-TideBoard $false $true
+  }
+  if ($current.Mode -ne $Mode) {
+    Invoke-TideCli ui click --device $serial --id "mode-$Mode" | Out-Null
+    $current = Read-TideBoard $false $true
+  }
+  if ($current.Side -ne $Side -or $current.Mode -ne $Mode) { throw "Failed to select $Side x $Side $Mode." }
+  return $current
+}
+
+$initial = Read-TideBoard $false
+if (!$CheckAllBoards) {
+  Test-TideRotation $initial
+} else {
+  try {
+    foreach ($side in 4, 5, 6) {
+      foreach ($mode in 'classic', 'endless') {
+        Test-TideRotation (Select-TideBoard $side $mode)
+      }
+    }
+  } finally {
+    $restored = Select-TideBoard $initial.Side $initial.Mode
+    if ($restored.State -ne $initial.State) { throw 'Original game was not restored.' }
+  }
+}
