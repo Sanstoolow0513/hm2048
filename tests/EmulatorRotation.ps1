@@ -1,5 +1,5 @@
 # Opt-in device test: rotate a running phone emulator. No taps, moves, or app resets.
-param([string] $Device)
+param([string] $Device, [switch] $CheckNavigationBar)
 
 $ErrorActionPreference = 'Stop'
 
@@ -18,6 +18,31 @@ $serial = $phones[0].serial
 $foreground = Invoke-TideCli device app foreground --device $serial
 if ($foreground -notmatch '^com\.tidepuzzle\.hm2048#EntryAbility$') {
   throw 'Launch Tide 2048 on the emulator before running this check.'
+}
+
+function Assert-TideWaveEdge {
+  $path = Join-Path ([System.IO.Path]::GetTempPath()) "tide-$([guid]::NewGuid()).png"
+  $shot = $null
+  try {
+    Invoke-TideCli ui screenshot --device $serial --path $path | Out-Null
+    $shot = [System.Drawing.Bitmap]::new($path)
+    # Follow the last wave in foam.svg to the bottom on either side of the gesture handle.
+    foreach ($fraction in 0.2, 0.8) {
+      $x = [int]($shot.Width * $fraction)
+      $seenWave = $false
+      for ($y = [int]($shot.Height * 0.85); $y -lt $shot.Height; $y++) {
+        $pixel = $shot.GetPixel($x, $y)
+        $water = [Math]::Abs($pixel.R - 0x87) -le 3 -and
+          [Math]::Abs($pixel.G - 0xD6) -le 3 -and [Math]::Abs($pixel.B - 0xD9) -le 3
+        if ($seenWave -and !$water) { throw "Wave interrupted at ($x, $y): $($pixel.Name)" }
+        $seenWave = $water
+      }
+      if (!$seenWave) { throw "Missing wave at x=$x." }
+    }
+  } finally {
+    if ($shot) { $shot.Dispose() }
+    Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue
+  }
 }
 
 function Read-TideBoard([bool] $Wide) {
@@ -43,6 +68,7 @@ function Read-TideBoard([bool] $Wide) {
     $best = ($nodes | Where-Object id -eq 'best-score').text
     $undoButton = $nodes | Where-Object id -eq 'undo'
     if ($tiles.Count -lt 2 -or !$next -or !$score -or !$best -or !$undoButton) { throw 'Incomplete game state.' }
+    if ($CheckNavigationBar) { Assert-TideWaveEdge }
     $undo = [bool]$undoButton.clickable
     return "$($tiles -join ','); next=$next; score=$score; best=$best; undo=$undo"
   } while ([DateTime]::UtcNow -lt $deadline)

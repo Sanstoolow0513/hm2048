@@ -320,6 +320,12 @@ struct Index {
           .height('9%')
           .objectFit(ImageFit.Fill)
           .draggable(false)
+
+        // Overlap the solid edge of foam.svg to avoid a hairline at fractional pixel heights.
+        Column()
+          .width('100%')
+          .height('0.5%')
+          .backgroundColor('#87D6D9')
           .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       }
       .width('100%')
