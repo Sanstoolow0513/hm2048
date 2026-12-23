@@ -32,6 +32,19 @@ test('升级旧版：经典 4×4 的预告、最高分、胜利和撤销点保�
   assert.equal(TideArchive.restore('', '{"best":888}').game.best, 888);
 });
 
+test('存储恢复后只在本机无存档时保留临时局，原有新旧存档均优先于临时进度', () => {
+  const temporary = TideArchive.restore().update(merged(6, 'endless', 32));
+  const original = TideArchive.restore().update(merged(5, 'classic', 8)).saveSlot(1);
+  const restored = TideArchive.restore(JSON.stringify(original), '', temporary);
+  assert.deepEqual(restored, original);
+  assert.deepEqual(restored.slots[1].game, original.game);
+  assert.equal(restored.select(6, 'endless').game.current.moves, 0);
+  const oldGame = merged(4, 'classic', 16);
+  const legacy = JSON.stringify(oldGame, (key, value) => key === 'mode' ? undefined : value);
+  assert.deepEqual(TideArchive.restore('', legacy, temporary).game, oldGame);
+  assert.equal(TideArchive.restore('', '', temporary), temporary);
+});
+
 test('六个组合独立续局，切换和重启保持当前选择、分数、预告、历史和最高分', () => {
   let archive = TideArchive.restore();
   const snapshots = [];

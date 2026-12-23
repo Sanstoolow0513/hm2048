@@ -9,6 +9,8 @@ import {
 import { measureTide, statusSlot, TideGrid, TideLayout } from '../model/TideLayout';
 import { TideStore } from '../model/TideStore';
 
+type TideSaveState = 'unavailable' | 'ready' | 'writeFailed';
+
 function keyDirection(code: number): TideDirection | undefined {
   switch (code) {
     case KeyCode.KEYCODE_DPAD_LEFT:
@@ -36,7 +38,8 @@ struct Index {
   @State private metrics: TideLayout = measureTide(360, 734);
   @State private grid: TideGrid = new TideGrid(4, this.metrics.board);
   @State private panel: TidePanel = TidePanel.None;
-  @State private saveFailed: boolean = false;
+  @State private saveState: TideSaveState = 'unavailable';
+  @State private retryFailed: boolean = false;
   @State private saving: boolean = false;
   @State private slot: number = -1;
   @State private savedSlot: number = -1;
@@ -44,15 +47,9 @@ struct Index {
   private animationId: number = 0;
 
   aboutToAppear(): void {
-    const context = this.getUIContext().getHostContext();
-    const restored = context ? this.store.open(context) : undefined;
-    if (restored) {
-      this.archive = restored;
-      this.persist();
-    } else {
-      this.saveFailed = true;
+    if (!this.readArchive()) {
+      this.showGame();
     }
-    this.showGame();
   }
 
   aboutToDisappear(): void {
@@ -78,8 +75,23 @@ struct Index {
     return false;
   }
 
+  private readArchive(): boolean {
+    const context = this.getUIContext().getHostContext();
+    const restored = context ? this.store.open(context, this.archive) : undefined;
+    if (!restored) {
+      this.saveState = 'unavailable';
+      return false;
+    }
+    this.saveState = 'ready';
+    this.activate(restored);
+    return true;
+  }
+
   private async persist(): Promise<void> {
-    this.saveFailed = !await this.store.save(this.archive);
+    if (this.saveState !== 'unavailable') {
+      const saved = await this.store.save(this.archive);
+      this.saveState = saved ? 'ready' : 'writeFailed';
+    }
   }
 
   private showResult(): void {
@@ -144,7 +156,7 @@ struct Index {
       this.archive = updated;
       this.savedSlot = this.slot;
     }
-    this.saveFailed = !saved;
+    this.saveState = saved ? 'ready' : 'writeFailed';
     this.saving = false;
   }
 
@@ -157,6 +169,11 @@ struct Index {
       this.saveCheckpoint();
     } else if (this.panel === TidePanel.Load) {
       this.activate(this.archive.loadSlot(this.slot));
+    } else if (this.panel === TidePanel.Reload) {
+      this.retryFailed = !this.readArchive();
+      if (!this.retryFailed) {
+        this.panel = TidePanel.Slots;
+      }
     } else {
       this.panel = TidePanel.None;
     }
@@ -179,7 +196,8 @@ struct Index {
   private openPanel(kind: TidePanel): void {
     this.showGame();
     this.savedSlot = -1;
-    this.panel = kind;
+    this.retryFailed = false;
+    this.panel = kind === TidePanel.Slots && this.saveState === 'unavailable' ? TidePanel.Reload : kind;
   }
 
   private landTiles(turn: TideTurn, token: number): void {
@@ -302,7 +320,7 @@ struct Index {
       })
     }
     .width('100%')
-    if (statusSlot(this.metrics, this.saveFailed) === 'footer') {
+    if (statusSlot(this.metrics, this.saveState !== 'ready') === 'footer') {
       this.statusLine()
     }
   }
@@ -310,7 +328,7 @@ struct Index {
   @Builder
   statusLine() {
     Row({ space: 7 }) {
-      if (this.archive.game.current.moves === 0 && !this.saveFailed) {
+      if (this.archive.game.current.moves === 0 && this.saveState === 'ready') {
         Image($r('app.media.swipe'))
           .width(17)
           .height(17)
@@ -319,7 +337,7 @@ struct Index {
       Text(this.hintText())
         .fontSize(13)
         .maxFontScale(1.15)
-        .fontColor(this.saveFailed ? '#9D3825' : '#416C7B')
+        .fontColor(this.saveState !== 'ready' ? '#9D3825' : '#416C7B')
         .fontWeight(FontWeight.Medium)
         .maxLines(1)
         .id('hint')
@@ -328,7 +346,10 @@ struct Index {
   }
 
   private hintText(): string {
-    if (this.saveFailed) {
+    if (this.saveState === 'unavailable') {
+      return '存档未载入，当前为临时对局';
+    }
+    if (this.saveState === 'writeFailed') {
       return '进度未保存，退出后可能丢失';
     }
     const game = this.archive.game;
@@ -356,7 +377,7 @@ struct Index {
           .height(this.metrics.gap)
         this.board()
       }
-      if (statusSlot(this.metrics, this.saveFailed) === 'route') {
+      if (statusSlot(this.metrics, this.saveState !== 'ready') === 'route') {
         this.statusLine()
       } else if (gameStatus(this.archive.game.current) !== 'playing') {
         Button(gameStatus(this.archive.game.current) === 'won' ? '已合成 2048 · 查看结果' : '本局结束 · 查看结果')
@@ -423,7 +444,8 @@ struct Index {
           archive: this.archive,
           slot: this.slot,
           saving: this.saving,
-          saveFailed: this.saveFailed,
+          saveFailed: this.saveState === 'writeFailed',
+          retryFailed: this.retryFailed,
           savedSlot: this.savedSlot,
           maxPanelHeight: this.metrics.dialogHeight,
           wideSlots: this.metrics.wide && this.panel === TidePanel.Slots,

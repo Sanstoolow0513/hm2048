@@ -313,7 +313,11 @@ export class TideArchive implements TideArchiveData {
     this.slots = slots;
   }
 
-  static restore(saved: string = '', legacy: string = ''): TideArchive {
+  static restore(saved: string = '', legacy: string = '', temporary?: TideArchive): TideArchive {
+    // Only adopt a temporary session if a successful read found no prior data.
+    if (!saved && !legacy && temporary) {
+      return temporary;
+    }
     const raw = parseArchive(saved);
     const source: TideGame[] = raw && Array.isArray(raw.games) ? raw.games : [];
     if (!source.length && legacy) {

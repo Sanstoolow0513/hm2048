@@ -10,12 +10,15 @@ export enum TidePanel {
   Over,
   Slots,
   Overwrite,
-  Load
+  Load,
+  Reload
 }
 
-const TITLES: string[] = ['', '怎么玩', '重新开始？', '合成了 2048！', '这局结束了', '游戏存档', '覆盖存档？', '读取存档？'];
-const CONFIRM: string[] = ['', '知道了', '重新开始', '继续挑战', '再来一局', '返回棋盘', '确认覆盖', '确认读取'];
-const SECONDARY: string[] = ['', '', '取消', '新一局', '撤销一步', '', '取消', '取消'];
+const TITLES: string[] = [
+  '', '怎么玩', '重新开始？', '合成了 2048！', '这局结束了', '游戏存档', '覆盖存档？', '读取存档？', '未能读取存档'
+];
+const CONFIRM: string[] = ['', '知道了', '重新开始', '继续挑战', '再来一局', '返回棋盘', '确认覆盖', '确认读取', '重新读取'];
+const SECONDARY: string[] = ['', '', '取消', '新一局', '撤销一步', '', '取消', '取消', '返回棋盘'];
 
 interface TideDialogOptions {
   kind: TidePanel;
@@ -23,6 +26,7 @@ interface TideDialogOptions {
   slot: number;
   saving: boolean;
   saveFailed: boolean;
+  retryFailed: boolean;
   savedSlot: number;
   maxPanelHeight: number;
   wideSlots: boolean;
@@ -34,6 +38,9 @@ interface TideDialogOptions {
 }
 
 function description(kind: TidePanel, archive: TideArchive, slot: number): string {
+  if (kind === TidePanel.Reload) {
+    return '当前是临时对局，暂时无法保存。若本机有存档，重新读取会恢复原档并放弃临时对局。';
+  }
   const saved = archive.slots[slot];
   if (kind === TidePanel.Load && saved) {
     return '读取存档 ' + (slot + 1) + ' 会覆盖 ' + gameLabel(saved.game) + ' 模式的当前进度，其他对局和最高分不受影响。';
@@ -113,9 +120,10 @@ function instructions() {
 
 @Builder
 function dialogTitle($$: TideDialogOptions) {
-  Text(TITLES[$$.kind])
+  Text($$.kind === TidePanel.Reload && $$.retryFailed ? '仍无法读取，请稍后重试' : TITLES[$$.kind])
     .fontSize($$.wideSlots ? 21 : 24)
     .maxFontScale(1.25)
+    .textAlign(TextAlign.Center)
     .fontWeight(FontWeight.Bold)
     .fontColor('#103F56')
     .id('dialog-title')

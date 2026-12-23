@@ -10,7 +10,8 @@ const SAVE_KEY = 'game_v2';
 export class TideStore {
   private writer?: TideWriter;
 
-  open(context: common.Context): TideArchive | undefined {
+  open(context: common.Context, temporary: TideArchive): TideArchive | undefined {
+    this.writer = undefined;
     try {
       // The Windows previewer can create its directory but return no store on first launch.
       const options: preferences.Options = { name: 'tide_2048' };
@@ -21,7 +22,7 @@ export class TideStore {
       const value = store.getSync(SAVE_KEY, '');
       const saved = typeof value === 'string' ? value : '';
       const legacy = store.getSync('game_v1', '');
-      const archive = TideArchive.restore(saved, typeof legacy === 'string' ? legacy : '');
+      const archive = TideArchive.restore(saved, typeof legacy === 'string' ? legacy : '', temporary);
       this.writer = new TideWriter(saved, (json: string) => store.putSync(SAVE_KEY, json), () => store.flush());
       return archive;
     } catch {
