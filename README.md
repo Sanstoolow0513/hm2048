@@ -65,13 +65,15 @@ node --test tests/game.test.mjs tests/layout.test.mjs
 devecocli check lint entry/src/main/ets
 ```
 
-可选的[横竖屏回归测试](tests/EmulatorRotation.ps1)：在开启自动旋转的手机模拟器中，以竖屏打开 v1.0.1 棋盘并关闭弹窗。用 PowerShell 7 在工程根目录执行：
+可选的[横竖屏回归测试](tests/EmulatorRotation.ps1)：在开启自动旋转的手机模拟器中，以竖屏打开棋盘并关闭弹窗。用 PowerShell 7 在工程根目录执行：
 
 ```powershell
 .\tests\EmulatorRotation.ps1
 ```
 
 多台模拟器同时运行时加 `-Device 127.0.0.1:5555` 指定目标。脚本将模拟器转至横屏再转回竖屏，检查棋盘布局、数字位置、得分、最高分、预告和撤销按钮状态。它不滑动棋盘，不修改系统旋转设置。
+
+在 Windows 上加 `-CheckNavigationBar` 可同时检查底部导航区。脚本会在每次转屏前后截图，沿系统手势条两侧逐行检查海浪底色是否延伸到屏幕底边，检查后删除临时截图。
 
 [实现调研与验证记录](docs/implementation.md)包含算法示例、源码位置、测试范围及参考资料。
 

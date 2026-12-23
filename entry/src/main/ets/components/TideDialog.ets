@@ -154,5 +154,6 @@ export function TideDialog($$: TideDialogOptions) {
   .width('100%')
   .height('100%')
   .backgroundColor('#7A092F42')
+  .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
   .id('game-dialog')
 }
